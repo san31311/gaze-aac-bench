@@ -1,4 +1,5 @@
-import type { GazeFrame } from '../providers/types';
+import { DEFAULT_MIN_EYE_SPAN_RATIO, ProximityEvaluator } from './proximity';
+import type { GazeFrame, ProximityStatus } from '../providers/types';
 
 export type FilterType = 'one-euro' | 'kalman' | 'ema' | 'none';
 
@@ -15,6 +16,8 @@ export interface SignalConfig {
   blinkFreezeMs: number;
   /** Threshold for intentional wink/long-blink trigger */
   longBlinkMs: number;
+  /** Minimum outer-eye span ratio [0..1] to mark device as close enough (green vs orange) */
+  minEyeSpanRatio: number;
 }
 
 export const DEFAULT_SIGNAL_CONFIG: SignalConfig = {
@@ -25,6 +28,7 @@ export const DEFAULT_SIGNAL_CONFIG: SignalConfig = {
   blinkFreezeEnabled: true,
   blinkFreezeMs: 110,
   longBlinkMs: 360,
+  minEyeSpanRatio: DEFAULT_MIN_EYE_SPAN_RATIO,
 };
 
 export interface ProcessedGazeFrame extends GazeFrame {
@@ -35,6 +39,9 @@ export interface ProcessedGazeFrame extends GazeFrame {
   triggerSource?: 'left-wink' | 'right-wink' | 'long-blink' | 'brow-raise';
   frozenByBlink: boolean;
   fps: number;
+  proximityStatus: ProximityStatus;
+  smoothedEyeSpanRatio: number;
+  isCloseEnough: boolean;
 }
 
 class OneEuroScalar {
@@ -93,9 +100,7 @@ class SimpleKalman1D {
       this.x = z;
       return z;
     }
-    // Predict
     this.p += this.q;
-    // Saccade jump boost: adapt quickly on large intentional eye jumps
     const innovation = Math.abs(z - this.x);
     const dynamicR = innovation > 0.14 ? this.r * 0.15 : this.r;
     const k = this.p / (this.p + dynamicR);
@@ -113,6 +118,7 @@ export class GazeSignalPipeline {
   private kalmanY = new SimpleKalman1D();
   private emaX: number | null = null;
   private emaY: number | null = null;
+  private proximityEval = new ProximityEvaluator();
 
   private lastStableX = 0.5;
   private lastStableY = 0.5;
@@ -128,11 +134,15 @@ export class GazeSignalPipeline {
 
   constructor(config: Partial<SignalConfig> = {}) {
     this.config = { ...DEFAULT_SIGNAL_CONFIG, ...config };
+    this.proximityEval.setMinEyeSpan(this.config.minEyeSpanRatio);
   }
 
   updateConfig(partial: Partial<SignalConfig>) {
     const typeChanged = partial.filterType && partial.filterType !== this.config.filterType;
     this.config = { ...this.config, ...partial };
+    if (partial.minEyeSpanRatio !== undefined) {
+      this.proximityEval.setMinEyeSpan(partial.minEyeSpanRatio);
+    }
     if (typeChanged) {
       this.resetFilters();
     }
@@ -149,11 +159,32 @@ export class GazeSignalPipeline {
     this.kalmanY.reset();
     this.emaX = null;
     this.emaY = null;
+    this.proximityEval.reset();
     this.frameTimestamps = [];
   }
 
   process(frame: GazeFrame): ProcessedGazeFrame {
     const now = frame.timestampMs || performance.now();
+    const prox = this.proximityEval.evaluate(frame.eyeSpanRatio, frame.proximity);
+    const isCloseEnough = prox.status === 'optimal';
+
+    // Heartbeat / no-face frame (no valid gaze coordinates yet)
+    if (frame.hasGaze === false || prox.status === 'no-face') {
+      return {
+        ...frame,
+        rawX: this.lastStableX,
+        rawY: this.lastStableY,
+        x: this.lastStableX,
+        y: this.lastStableY,
+        triggerPulse: false,
+        frozenByBlink: false,
+        fps: this.frameTimestamps.length,
+        proximityStatus: prox.status,
+        smoothedEyeSpanRatio: prox.eyeSpanRatio,
+        isCloseEnough,
+      };
+    }
+
     this.frameTimestamps.push(now);
     while (this.frameTimestamps.length > 0 && now - this.frameTimestamps[0] > 1000) {
       this.frameTimestamps.shift();
@@ -224,6 +255,9 @@ export class GazeSignalPipeline {
         triggerSource,
         frozenByBlink: true,
         fps,
+        proximityStatus: prox.status,
+        smoothedEyeSpanRatio: prox.eyeSpanRatio,
+        isCloseEnough,
       };
     }
 
@@ -269,6 +303,9 @@ export class GazeSignalPipeline {
       triggerSource,
       frozenByBlink: false,
       fps,
+      proximityStatus: prox.status,
+      smoothedEyeSpanRatio: prox.eyeSpanRatio,
+      isCloseEnough,
     };
   }
 }

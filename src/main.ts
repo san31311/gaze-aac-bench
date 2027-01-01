@@ -108,6 +108,10 @@ app.innerHTML = `
       </div>
 
       <div class="telemetry-strip">
+        <span class="proximity-badge prox-idle" id="proximity-badge" title="Green when face/eyes are close enough for reliable eye-movement detection; orange when too far or not detected">
+          <span class="prox-dot"></span>
+          <span id="proximity-label">Distance: Idle</span>
+        </span>
         <span class="telemetry-pill">FPS <span class="telemetry-value" id="tel-fps">0</span></span>
         <span class="telemetry-pill">Gaze <span class="telemetry-value" id="tel-xy">0.50, 0.50</span></span>
         <span class="telemetry-pill">Filter <span class="telemetry-value" id="tel-filter">one-euro</span></span>
@@ -320,6 +324,11 @@ app.innerHTML = `
                 <input type="range" id="slider-gravity" min="0" max="60" step="2" value="22" />
               </div>
 
+              <div class="slider-item">
+                <div class="slider-head"><span>Min Eye Span for Green Marker (Distance)</span><span id="val-eye-span">14.5%</span></div>
+                <input type="range" id="slider-eye-span" min="9" max="24" step="0.5" value="14.5" />
+              </div>
+
               <div class="slider-item" id="sim-noise-row">
                 <div class="slider-head"><span>Simulator Webcam Jitter (Mouse Sim Only)</span><span id="val-sim-noise">0.8%</span></div>
                 <input type="range" id="slider-sim-noise" min="0" max="3.5" step="0.1" value="0.8" />
@@ -349,7 +358,10 @@ app.innerHTML = `
     <!-- Floating Gaze Cursor & Webcam Dock -->
     <div class="gaze-cursor" id="gaze-cursor"></div>
     <div class="video-dock minimized" id="video-dock">
-      <video id="tracker-video" autoplay playsinline muted></video>
+      <div class="video-dock-media">
+        <video id="tracker-video" autoplay playsinline muted></video>
+        <span class="video-dock-badge" id="video-dock-badge">Idle</span>
+      </div>
       <div class="video-dock-bar">
         <span id="video-dock-label">Webcam Preview</span>
         <span id="head-pose-readout">—</span>
@@ -370,9 +382,12 @@ const providerPrivacy = document.querySelector<HTMLElement>('#provider-privacy')
 const providerNotesBox = document.querySelector<HTMLElement>('#provider-notes-box')!;
 const gazeCursorEl = document.querySelector<HTMLElement>('#gaze-cursor')!;
 const videoDockEl = document.querySelector<HTMLElement>('#video-dock')!;
+const videoDockBadgeEl = document.querySelector<HTMLElement>('#video-dock-badge')!;
 const videoEl = document.querySelector<HTMLVideoElement>('#tracker-video')!;
 const headPoseReadout = document.querySelector<HTMLElement>('#head-pose-readout')!;
 
+const proximityBadgeEl = document.querySelector<HTMLElement>('#proximity-badge')!;
+const proximityLabelEl = document.querySelector<HTMLElement>('#proximity-label')!;
 const telFps = document.querySelector<HTMLElement>('#tel-fps')!;
 const telXy = document.querySelector<HTMLElement>('#tel-xy')!;
 const telFilter = document.querySelector<HTMLElement>('#tel-filter')!;
@@ -413,6 +428,7 @@ const sliderMinCutoff = document.querySelector<HTMLInputElement>('#slider-min-cu
 const sliderBeta = document.querySelector<HTMLInputElement>('#slider-beta')!;
 const sliderBlinkFreeze = document.querySelector<HTMLInputElement>('#slider-blink-freeze')!;
 const sliderGravity = document.querySelector<HTMLInputElement>('#slider-gravity')!;
+const sliderEyeSpan = document.querySelector<HTMLInputElement>('#slider-eye-span')!;
 const sliderSimNoise = document.querySelector<HTMLInputElement>('#slider-sim-noise')!;
 
 const BENCH_CIRC = 2 * Math.PI * 26;
@@ -422,6 +438,52 @@ benchRingFg.style.strokeDashoffset = `${BENCH_CIRC}`;
 function setStatus(msg: string) {
   statusMessage = msg;
   statusText.innerHTML = `<strong>${currentProvider.meta.shortName}:</strong> ${escapeHtml(statusMessage)}`;
+}
+
+function resetProximityMarkers() {
+  proximityBadgeEl.className = 'proximity-badge prox-idle';
+  proximityLabelEl.textContent = 'Distance: Idle';
+  gazeCursorEl.classList.remove('prox-green', 'prox-orange');
+  videoDockEl.classList.remove('prox-green', 'prox-orange');
+  videoDockBadgeEl.className = 'video-dock-badge';
+  videoDockBadgeEl.textContent = 'Idle';
+}
+
+function updateProximityMarkers(frame: ProcessedGazeFrame) {
+  const isGreen = frame.isCloseEnough;
+  const spanPct = frame.smoothedEyeSpanRatio > 0 ? Math.round(frame.smoothedEyeSpanRatio * 100) : 0;
+
+  const badgeText = isGreen
+    ? spanPct > 0
+      ? `Close Enough (${spanPct}%)`
+      : 'Close Enough'
+    : frame.proximityStatus === 'no-face'
+      ? 'Move Closer · No Face'
+      : spanPct > 0
+        ? `Move Closer (${spanPct}%)`
+        : 'Move Closer';
+
+  const shortDockText = isGreen ? 'Close Enough' : frame.proximityStatus === 'no-face' ? 'No Face' : 'Move Closer';
+  const cls = isGreen ? 'prox-green' : 'prox-orange';
+
+  proximityBadgeEl.className = `proximity-badge ${cls}`;
+  proximityLabelEl.textContent = badgeText;
+
+  gazeCursorEl.classList.toggle('prox-green', isGreen);
+  gazeCursorEl.classList.toggle('prox-orange', !isGreen);
+
+  videoDockEl.classList.toggle('prox-green', isGreen);
+  videoDockEl.classList.toggle('prox-orange', !isGreen);
+  videoDockBadgeEl.className = `video-dock-badge ${cls}`;
+  videoDockBadgeEl.textContent = shortDockText;
+
+  // Also mirror live green/orange marker inside the guided calibration HUD if open
+  const calibBadge = document.getElementById('calib-proximity-badge');
+  const calibLabel = document.getElementById('calib-proximity-label');
+  if (calibBadge && calibLabel) {
+    calibBadge.className = `proximity-badge ${cls}`;
+    calibLabel.textContent = badgeText;
+  }
 }
 
 function updateProviderMetaDisplay() {
@@ -503,6 +565,7 @@ async function startTracking() {
 async function stopTracking() {
   benchController.stop();
   await currentProvider.stop();
+  videoEl.srcObject = null;
   isTracking = false;
   latestFrame = null;
   startStopBtn.textContent = 'Start Tracking';
@@ -514,6 +577,7 @@ async function stopTracking() {
   telState.textContent = 'Idle';
   telFps.textContent = '0';
   gazeCursorEl.style.transform = 'translate3d(-100px, -100px, 0)';
+  resetProximityMarkers();
   setStatus('Tracking stopped.');
 }
 
@@ -521,6 +585,14 @@ async function stopTracking() {
 let spaceTriggerPending = false;
 
 function onProcessedFrame(frame: ProcessedGazeFrame) {
+  updateProximityMarkers(frame);
+
+  // Proximity-only heartbeat (e.g. no face detected or pre-calibration WebGazer)
+  if (frame.hasGaze === false || frame.proximityStatus === 'no-face') {
+    telState.textContent = frame.proximityStatus === 'no-face' ? 'No Face' : 'Calibrate';
+    return;
+  }
+
   const pxX = frame.x * window.innerWidth;
   const pxY = frame.y * window.innerHeight;
 
@@ -542,7 +614,9 @@ function onProcessedFrame(frame: ProcessedGazeFrame) {
     ? 'Blink Freeze'
     : frame.triggerSource
       ? `Trigger (${frame.triggerSource})`
-      : 'Live';
+      : !frame.isCloseEnough
+        ? 'Too Far'
+        : 'Live';
 
   // Feed active benchmark
   if (benchController.isRunning) {
@@ -1030,6 +1104,12 @@ sliderBlinkFreeze.addEventListener('input', () => {
 sliderGravity.addEventListener('input', () => {
   gravityPx = Number(sliderGravity.value);
   document.querySelector<HTMLElement>('#val-gravity')!.textContent = `${gravityPx} px`;
+});
+
+sliderEyeSpan.addEventListener('input', () => {
+  const pct = Number(sliderEyeSpan.value);
+  pipeline.updateConfig({ minEyeSpanRatio: pct / 100 });
+  document.querySelector<HTMLElement>('#val-eye-span')!.textContent = `${pct.toFixed(1)}%`;
 });
 
 sliderSimNoise.addEventListener('input', () => {

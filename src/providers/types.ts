@@ -6,6 +6,14 @@ export type ProviderId =
   | 'webgazer'
   | 'gazecloud';
 
+/**
+ * Indicates whether the user's face/eyes are close enough to the camera
+ * for reliable eye-movement detection:
+ * - 'optimal' -> Green marker (close enough)
+ * - 'too-far' | 'no-face' -> Orange marker (move closer / face not detected)
+ */
+export type ProximityStatus = 'optimal' | 'too-far' | 'no-face';
+
 export interface HeadPose {
   yaw: number;   // degrees, left/right
   pitch: number; // degrees, up/down
@@ -22,6 +30,12 @@ export interface GazeFrame {
   confidence: number;
   /** True when user is blinking / eyes closed (used to freeze gaze spikes) */
   isBlink: boolean;
+  /** True if gaze (x, y) is a valid prediction vs a proximity-only heartbeat */
+  hasGaze?: boolean;
+  /** Distance readiness for eye-movement detection */
+  proximity?: ProximityStatus;
+  /** Outer-eye span as fraction of camera frame width [0..1] (typically >= 0.145 is close enough) */
+  eyeSpanRatio?: number;
   /** Optional blendshape / eye closure scores [0..1] */
   leftBlinkScore?: number;
   rightBlinkScore?: number;

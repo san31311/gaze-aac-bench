@@ -1,4 +1,5 @@
 import { WebcamClient, WebEyeTrackProxy, type GazeResult } from '@koyukan/webeyetrack';
+import { computeEyeSpanFromNormalizedLandmarks } from '../filters/proximity';
 import type { GazeFrame, GazeProvider, ProviderMeta } from './types';
 
 interface CalibSample {
@@ -25,6 +26,8 @@ export class WebEyeTrackProvider implements GazeProvider {
   private lastResult: GazeResult | null = null;
   private calibSamples: CalibSample[] = [];
   private onStatusCb?: (msg: string) => void;
+  private lastResultMs = 0;
+  private watchdogId: number | null = null;
 
   async start(
     videoElement: HTMLVideoElement,
@@ -47,19 +50,37 @@ export class WebEyeTrackProvider implements GazeProvider {
     });
 
     let firstFrameReceived = false;
+    this.lastResultMs = performance.now();
+
+    // Watchdog: if no face result arrives for >650ms, turn proximity marker orange (no-face)
+    this.watchdogId = window.setInterval(() => {
+      if (firstFrameReceived && performance.now() - this.lastResultMs > 650) {
+        onFrame({
+          timestampMs: performance.now(),
+          x: 0.5,
+          y: 0.5,
+          confidence: 0,
+          isBlink: false,
+          hasGaze: false,
+          eyeSpanRatio: 0,
+          proximity: 'no-face',
+        });
+      }
+    }, 300);
 
     this.proxy.onGazeResults = (result: GazeResult) => {
       if (!result || !result.normPog || result.normPog.length < 2) return;
       this.lastResult = result;
+      this.lastResultMs = performance.now();
 
       if (!firstFrameReceived) {
         firstFrameReceived = true;
-        onStatus?.('WebEyeTrack live — run 9-point calibration for few-shot personalization');
+        onStatus?.('WebEyeTrack live — check green distance marker, then run 9-point calibration');
       }
 
-      // normPog is in [-0.5, 0.5] with (0,0) at screen center
       const x = Math.max(0, Math.min(1, result.normPog[0] + 0.5));
       const y = Math.max(0, Math.min(1, result.normPog[1] + 0.5));
+      const eyeSpanRatio = computeEyeSpanFromNormalizedLandmarks(result.facialLandmarks);
 
       const { leftBlink, rightBlink, browUp } = extractBlendshapes(result.faceBlendshapes);
       const isBlink = result.gazeState === 'closed' || (leftBlink > 0.58 && rightBlink > 0.58);
@@ -81,11 +102,14 @@ export class WebEyeTrackProvider implements GazeProvider {
           : undefined;
 
       onFrame({
-        timestampMs: performance.now(),
+        timestampMs: this.lastResultMs,
         x,
         y,
         confidence: isBlink ? 0.2 : 0.9,
         isBlink,
+        hasGaze: true,
+        eyeSpanRatio: eyeSpanRatio > 0 ? eyeSpanRatio : undefined,
+        proximity: eyeSpanRatio > 0 ? undefined : 'optimal',
         leftBlinkScore: leftBlink,
         rightBlinkScore: rightBlink,
         leftWink,
@@ -98,6 +122,10 @@ export class WebEyeTrackProvider implements GazeProvider {
   }
 
   async stop(): Promise<void> {
+    if (this.watchdogId !== null) {
+      clearInterval(this.watchdogId);
+      this.watchdogId = null;
+    }
     this.lastResult = null;
     this.calibSamples = [];
     if (this.proxy) {
@@ -139,7 +167,6 @@ export class WebEyeTrackProvider implements GazeProvider {
   async finishCalibration(): Promise<void> {
     if (!this.proxy || this.calibSamples.length === 0) return;
 
-    // Limit to a balanced subset (up to 18 samples) so on-device adaptation stays fast
     const maxSamples = 18;
     const step = Math.max(1, Math.floor(this.calibSamples.length / maxSamples));
     const selected = this.calibSamples.filter((_, idx) => idx % step === 0).slice(0, maxSamples);
@@ -165,7 +192,6 @@ export class WebEyeTrackProvider implements GazeProvider {
     const r = this.lastResult;
     if (!this.proxy || !r || !r.eyePatch || !r.headVector || !r.faceOrigin3D) return;
     if (r.gazeState === 'closed') return;
-    // Gentle 1-step clickstream personalization
     void this.proxy
       .adapt(
         [r.eyePatch],

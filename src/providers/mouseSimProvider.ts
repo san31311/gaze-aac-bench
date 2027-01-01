@@ -23,12 +23,17 @@ export class MouseSimProvider implements GazeProvider {
   private isBlink = false;
   private leftWink = false;
   private noiseLevel = 0.008; // ~0.8% screen jitter (toggleable)
+  private simulatedEyeSpan = 0.21; // >= 0.145 -> green (close enough); press [D] to toggle too-far (orange)
   private onMoveHandler: ((e: MouseEvent) => void) | null = null;
   private onKeyDownHandler: ((e: KeyboardEvent) => void) | null = null;
   private onKeyUpHandler: ((e: KeyboardEvent) => void) | null = null;
 
   setNoiseLevel(level: number) {
     this.noiseLevel = Math.max(0, Math.min(0.05, level));
+  }
+
+  setSimulatedEyeSpan(ratio: number) {
+    this.simulatedEyeSpan = Math.max(0, Math.min(0.4, ratio));
   }
 
   async start(
@@ -45,8 +50,12 @@ export class MouseSimProvider implements GazeProvider {
     };
     this.onKeyDownHandler = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key.toLowerCase() === 'b') this.isBlink = true;
-      if (e.key.toLowerCase() === 'w') this.leftWink = true;
+      const k = e.key.toLowerCase();
+      if (k === 'b') this.isBlink = true;
+      if (k === 'w') this.leftWink = true;
+      if (k === 'd') {
+        this.simulatedEyeSpan = this.simulatedEyeSpan >= 0.15 ? 0.10 : 0.21;
+      }
     };
     this.onKeyUpHandler = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === 'b') this.isBlink = false;
@@ -57,7 +66,7 @@ export class MouseSimProvider implements GazeProvider {
     window.addEventListener('keydown', this.onKeyDownHandler);
     window.addEventListener('keyup', this.onKeyUpHandler);
 
-    onStatus?.('Simulator ready — move mouse, hold B to blink, tap W to wink');
+    onStatus?.('Simulator ready — move mouse, hold B to blink, tap W to wink, press D to toggle close/far');
 
     let lastEmit = 0;
     const tick = (now: number) => {
@@ -67,7 +76,6 @@ export class MouseSimProvider implements GazeProvider {
         lastEmit = now;
         const jx = (Math.random() - 0.5) * 2 * this.noiseLevel;
         const jy = (Math.random() - 0.5) * 2 * this.noiseLevel;
-        // Simulate realistic downward gaze spike during blink when blink freeze is off
         const blinkDrop = this.isBlink ? 0.14 : 0;
         onFrame({
           timestampMs: now,
@@ -75,6 +83,8 @@ export class MouseSimProvider implements GazeProvider {
           y: Math.max(0, Math.min(1, this.mouseY + jy + blinkDrop)),
           confidence: this.isBlink ? 0.25 : 0.98,
           isBlink: this.isBlink,
+          hasGaze: true,
+          eyeSpanRatio: this.simulatedEyeSpan,
           leftBlinkScore: this.isBlink || this.leftWink ? 0.92 : 0.05,
           rightBlinkScore: this.isBlink ? 0.92 : 0.05,
           leftWink: this.leftWink && !this.isBlink,

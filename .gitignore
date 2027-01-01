@@ -5,6 +5,7 @@ dist/
 
 # Auto-copied from node_modules during Vite buildStart (vite.config.ts)
 public/mediapipe-wasm/
+public/mediapipe/
 public/webeyetrack.worker.js
 public/webeyetrack.worker.js.LICENSE.txt
 public/webgazer.js

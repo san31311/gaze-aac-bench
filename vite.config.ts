@@ -16,8 +16,10 @@ export default defineConfig({
         const rootDir = import.meta.dirname;
         const publicDir = resolve(rootDir, 'public');
         const wasmDir = resolve(publicDir, 'mediapipe-wasm');
+        const wgFaceMeshDir = resolve(publicDir, 'mediapipe', 'face_mesh');
         mkdirSync(publicDir, { recursive: true });
         mkdirSync(wasmDir, { recursive: true });
+        mkdirSync(wgFaceMeshDir, { recursive: true });
 
         // 1. WebEyeTrack Web Worker + license
         const wetDist = resolve(rootDir, 'node_modules/@koyukan/webeyetrack/dist');
@@ -25,11 +27,19 @@ export default defineConfig({
           copyAsset(resolve(wetDist, file), resolve(publicDir, file));
         }
 
-        // 2. WebGazer standalone bundle
+        // 2. WebGazer standalone bundle + its required MediaPipe face_mesh WASM/model files
         copyAsset(
           resolve(rootDir, 'node_modules/webgazer/dist/webgazer.js'),
           resolve(publicDir, 'webgazer.js'),
         );
+        const wgFaceMeshSrc = resolve(rootDir, 'node_modules/webgazer/dist/mediapipe/face_mesh');
+        if (existsSync(wgFaceMeshSrc)) {
+          for (const file of readdirSync(wgFaceMeshSrc)) {
+            if (file.endsWith('.js') || file.endsWith('.wasm') || file.endsWith('.data') || file.endsWith('.binarypb')) {
+              copyAsset(resolve(wgFaceMeshSrc, file), resolve(wgFaceMeshDir, file));
+            }
+          }
+        }
 
         // 3. MediaPipe Vision WASM files
         const mpWasm = resolve(rootDir, 'node_modules/@mediapipe/tasks-vision/wasm');

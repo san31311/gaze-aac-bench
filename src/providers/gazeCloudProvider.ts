@@ -80,7 +80,18 @@ export class GazeCloudProvider implements GazeProvider {
     };
     api.OnResult = (data: GazeCloudData) => {
       if (!this.active) return;
-      if (data.state !== 0) return;
+      if (data.state !== 0) {
+        onFrame({
+          timestampMs: performance.now(),
+          x: 0.5,
+          y: 0.5,
+          confidence: 0,
+          isBlink: false,
+          hasGaze: false,
+          proximity: 'no-face',
+        });
+        return;
+      }
       const x = data.docX / Math.max(window.innerWidth, 1);
       const y = data.docY / Math.max(window.innerHeight, 1);
       onFrame({
@@ -89,6 +100,8 @@ export class GazeCloudProvider implements GazeProvider {
         y: Math.max(0, Math.min(1, y)),
         confidence: 0.9,
         isBlink: false,
+        hasGaze: true,
+        proximity: 'optimal',
       });
     };
 

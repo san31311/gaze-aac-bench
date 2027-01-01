@@ -41,8 +41,14 @@ export function runGuidedCalibration(
     overlay.className = 'calib-overlay';
     overlay.innerHTML = `
       <div class="calib-hud">
-        <div class="calib-title">Guided Calibration (${points.length} Points)</div>
-        <div class="calib-sub" id="calib-step-text">Look steadily at the teal target dot as it pulses. Keep your head comfortable.</div>
+        <span class="proximity-badge prox-idle" id="calib-proximity-badge">
+          <span class="prox-dot"></span>
+          <span id="calib-proximity-label">Checking Distance</span>
+        </span>
+        <div>
+          <div class="calib-title">Guided Calibration (${points.length} Points)</div>
+          <div class="calib-sub" id="calib-step-text">Look steadily at the target dot. Keep the distance marker green.</div>
+        </div>
         <button class="btn btn-ghost btn-sm" id="calib-cancel-btn">Cancel (Esc)</button>
       </div>
       <div class="calib-target" id="calib-target">

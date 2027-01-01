@@ -1,4 +1,5 @@
 import { FaceLandmarker, FilesetResolver, type NormalizedLandmark } from '@mediapipe/tasks-vision';
+import { computeEyeSpanFromNormalizedLandmarks } from '../filters/proximity';
 import { RidgeRegressor } from '../filters/ridge';
 import type { GazeFrame, GazeProvider, HeadPose, ProviderMeta } from './types';
 
@@ -36,7 +37,6 @@ export class MediaPipeProvider implements GazeProvider {
   private calibTargetsY: number[] = [];
   private lastFeature: number[] | null = null;
 
-  // Baseline head center for uncalibrated head-pointer mode
   private headZeroYaw = 0;
   private headZeroPitch = 0;
 
@@ -96,7 +96,6 @@ export class MediaPipeProvider implements GazeProvider {
         outputFacialTransformationMatrixes: true,
       });
     } catch {
-      // Fallback to CPU delegate if WebGL delegate fails on some devices
       this.landmarker = await FaceLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: FACE_LANDMARKER_MODEL_URL,
@@ -111,7 +110,7 @@ export class MediaPipeProvider implements GazeProvider {
 
     onStatus?.(
       this.mode === 'iris'
-        ? 'MediaPipe Iris live — run 9-point calibration to train screen mapping'
+        ? 'MediaPipe Iris live — check green distance marker, then run 9-point calibration'
         : 'MediaPipe Head Pointer live — calibrate or move head gently',
     );
 
@@ -125,6 +124,8 @@ export class MediaPipeProvider implements GazeProvider {
 
         const landmarks = res.faceLandmarks?.[0];
         if (landmarks && landmarks.length >= 478) {
+          const eyeSpanRatio = computeEyeSpanFromNormalizedLandmarks(landmarks);
+
           const blendMap = new Map<string, number>();
           const cats = res.faceBlendshapes?.[0]?.categories;
           if (cats) {
@@ -150,12 +151,27 @@ export class MediaPipeProvider implements GazeProvider {
             y,
             confidence: isBlink ? 0.2 : calibrated ? 0.92 : 0.6,
             isBlink,
+            hasGaze: true,
+            eyeSpanRatio,
             leftBlinkScore: leftBlink,
             rightBlinkScore: rightBlink,
             leftWink,
             rightWink,
             browRaise: browUp > 0.55,
             headPose,
+            latencyMs,
+          });
+        } else {
+          // No face in view -> immediately turn proximity marker orange
+          onFrame({
+            timestampMs: performance.now(),
+            x: 0.5,
+            y: 0.5,
+            confidence: 0,
+            isBlink: false,
+            hasGaze: false,
+            eyeSpanRatio: 0,
+            proximity: 'no-face',
             latencyMs,
           });
         }
@@ -214,7 +230,6 @@ export class MediaPipeProvider implements GazeProvider {
     this.calibFeatures.push([...this.lastFeature]);
     this.calibTargetsX.push(targetX);
     this.calibTargetsY.push(targetY);
-    // Keep sliding buffer bounded
     if (this.calibFeatures.length > 220) {
       this.calibFeatures.shift();
       this.calibTargetsX.shift();
@@ -237,7 +252,6 @@ export class MediaPipeProvider implements GazeProvider {
       return [yaw, pitch, roll, yaw * yaw, pitch * pitch, yaw * pitch];
     }
 
-    // Left eye normalized iris offset
     const lRatio = computeIrisRatio(
       lm[LEFT_IRIS_CENTER],
       lm[LEFT_EYE_OUTER],
@@ -245,7 +259,6 @@ export class MediaPipeProvider implements GazeProvider {
       lm[LEFT_EYE_TOP],
       lm[LEFT_EYE_BOTTOM],
     );
-    // Right eye normalized iris offset
     const rRatio = computeIrisRatio(
       lm[RIGHT_IRIS_CENTER],
       lm[RIGHT_EYE_INNER],
@@ -257,7 +270,6 @@ export class MediaPipeProvider implements GazeProvider {
     const avgIx = (lRatio.rx + rRatio.rx) * 0.5;
     const avgIy = (lRatio.ry + rRatio.ry) * 0.5;
 
-    // Blendshape gaze cues complement geometric iris ratios (especially vertical gaze)
     const lookHoriz =
       ((blend.get('eyeLookOutLeft') ?? 0) +
         (blend.get('eyeLookInRight') ?? 0) -
@@ -304,14 +316,12 @@ export class MediaPipeProvider implements GazeProvider {
       }
     }
 
-    // Sensible uncalibrated fallback so cursor visibly responds immediately
     if (this.mode === 'head') {
       const x = clamp01(0.5 - (head.yaw - this.headZeroYaw) / 28);
       const y = clamp01(0.5 + (head.pitch - this.headZeroPitch) / 20);
       return { x, y, calibrated: false };
     }
 
-    // Uncalibrated iris + blendshape heuristic (mirrored webcam X)
     const avgIx = (feature[0] + feature[2]) * 0.5;
     const lookVert = feature[5];
     const yaw = feature[6];
@@ -343,7 +353,6 @@ function extractHeadPose(matrix?: Float32Array | number[]): HeadPose {
   if (!matrix || matrix.length < 16) {
     return { yaw: 0, pitch: 0, roll: 0 };
   }
-  // Column-major 4x4 transformation matrix from MediaPipe
   const r00 = matrix[0];
   const r10 = matrix[1];
   const r20 = matrix[2];
