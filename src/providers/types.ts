@@ -1,0 +1,70 @@
+export type ProviderId =
+  | 'mouse-sim'
+  | 'webeyetrack'
+  | 'mediapipe-iris'
+  | 'mediapipe-head'
+  | 'webgazer'
+  | 'gazecloud';
+
+export interface HeadPose {
+  yaw: number;   // degrees, left/right
+  pitch: number; // degrees, up/down
+  roll: number;  // degrees, tilt
+}
+
+export interface GazeFrame {
+  timestampMs: number;
+  /** Raw normalized screen X [0..1] (0 = left, 1 = right) */
+  x: number;
+  /** Raw normalized screen Y [0..1] (0 = top, 1 = bottom) */
+  y: number;
+  /** Tracker confidence [0..1] */
+  confidence: number;
+  /** True when user is blinking / eyes closed (used to freeze gaze spikes) */
+  isBlink: boolean;
+  /** Optional blendshape / eye closure scores [0..1] */
+  leftBlinkScore?: number;
+  rightBlinkScore?: number;
+  /** Optional voluntary wink / gesture triggers */
+  leftWink?: boolean;
+  rightWink?: boolean;
+  browRaise?: boolean;
+  headPose?: HeadPose;
+  /** Optional per-frame inference latency in milliseconds */
+  latencyMs?: number;
+}
+
+export interface CalibrationPointSample {
+  /** Normalized target screen coordinate [0..1] */
+  targetX: number;
+  targetY: number;
+}
+
+export interface ProviderMeta {
+  id: ProviderId;
+  name: string;
+  shortName: string;
+  category: 'Simulator' | 'Open-Source DL' | 'Open-Source CV' | 'Open-Source Baseline' | 'Cloud API';
+  privacy: string;
+  supportsExternalCalibration: boolean;
+  supportsBlendshapes: boolean;
+  notes: string;
+}
+
+export interface GazeProvider {
+  readonly meta: ProviderMeta;
+  start(
+    videoElement: HTMLVideoElement,
+    onFrame: (frame: GazeFrame) => void,
+    onStatus?: (msg: string) => void,
+  ): Promise<void>;
+  stop(): Promise<void>;
+  /** Begin a fresh calibration session (clears previous calibration buffers) */
+  beginCalibration(): void;
+  /** Record feature samples while the user fixates on (targetX, targetY) in [0..1] */
+  recordCalibrationSample(targetX: number, targetY: number): void;
+  /** Fit / adapt model using all collected calibration samples */
+  finishCalibration(): Promise<void>;
+  /** Optional soft implicit recalibration anchor when a user clicks/confirms a known tile */
+  addImplicitAnchor?(targetX: number, targetY: number): void;
+}
