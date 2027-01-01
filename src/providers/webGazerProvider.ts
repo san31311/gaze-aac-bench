@@ -93,20 +93,23 @@ export class WebGazerProvider implements GazeProvider {
     // Point WebGazer to the local /mediapipe/face_mesh directory copied by Vite
     if (wg.params) {
       wg.params.faceMeshSolutionPath = `${window.location.origin}/mediapipe/face_mesh`;
+      wg.params.camConstraints = {
+        video: { width: { min: 640, ideal: 1280, max: 1920 }, height: { min: 480, ideal: 720, max: 1080 }, facingMode: 'user' },
+      };
     }
 
     this.active = true;
     this.hasReceivedPrediction = false;
     this.lastGazeEmitMs = 0;
 
-    onStatus?.('Starting WebGazer.js (requesting camera & initializing FaceMesh)...');
+    onStatus?.('Starting WebGazer.js (requesting 720p camera & initializing FaceMesh)...');
 
     // Keep WebGazer's internal video active (not display:none) so Chrome/Safari never throttle decoding;
     // we tuck #webgazerVideoContainer invisibly offscreen and mirror its stream into our own preview dock.
     wg.saveDataAcrossSessions(false)
       .applyKalmanFilter(false)
       .setTracker('TFFacemesh')
-      .setRegression('ridge')
+      .setRegression('weightedRidge')
       .showVideoPreview(true)
       .showPredictionPoints(false)
       .showFaceOverlay(false)

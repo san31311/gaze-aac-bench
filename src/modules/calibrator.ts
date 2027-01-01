@@ -1,4 +1,4 @@
-import type { GazeProvider } from '../providers/types';
+import type { GazeProvider, HeadPose } from '../providers/types';
 
 export interface CalibPoint {
   x: number;
@@ -26,16 +26,26 @@ export const CALIB_POINTS_5: CalibPoint[] = [
   CALIB_POINTS_9[7],
 ];
 
+export interface CalibrationOptions {
+  onProgress?: (msg: string) => void;
+  getHeadPose?: () => HeadPose | undefined;
+  /** Warn when user turns their head >5 deg during eye-gaze calibration */
+  coachHeadStillness?: boolean;
+}
+
 /**
  * Full-screen guided calibration overlay.
- * Waits 380 ms after each target appears (allowing natural saccade arrival),
- * then collects samples for 900 ms while shrinking the fixation ring.
+ * Waits 420 ms after each target appears (allowing natural saccade arrival),
+ * then collects samples for 950 ms while shrinking the fixation ring.
+ * Includes a Head-Stillness Coach so eye-gaze models learn pure eye motion.
  */
 export function runGuidedCalibration(
   provider: GazeProvider,
   points: CalibPoint[],
-  onProgress?: (msg: string) => void,
+  options: CalibrationOptions = {},
 ): Promise<boolean> {
+  const { onProgress, getHeadPose, coachHeadStillness = true } = options;
+
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'calib-overlay';
@@ -47,7 +57,8 @@ export function runGuidedCalibration(
         </span>
         <div>
           <div class="calib-title">Guided Calibration (${points.length} Points)</div>
-          <div class="calib-sub" id="calib-step-text">Look steadily at the target dot. Keep the distance marker green.</div>
+          <div class="calib-sub" id="calib-step-text">Keep your head STILL and move ONLY your eyes to each dot.</div>
+          <div class="calib-head-warn" id="calib-head-warn" hidden>Hold your head still — move ONLY your eyes!</div>
         </div>
         <button class="btn btn-ghost btn-sm" id="calib-cancel-btn">Cancel (Esc)</button>
       </div>
@@ -64,6 +75,7 @@ export function runGuidedCalibration(
     const targetEl = overlay.querySelector<HTMLElement>('#calib-target')!;
     const ringFg = overlay.querySelector<SVGCircleElement>('#calib-ring-fg')!;
     const stepText = overlay.querySelector<HTMLElement>('#calib-step-text')!;
+    const headWarnEl = overlay.querySelector<HTMLElement>('#calib-head-warn')!;
     const cancelBtn = overlay.querySelector<HTMLButtonElement>('#calib-cancel-btn')!;
 
     const circumference = 2 * Math.PI * 26;
@@ -72,6 +84,7 @@ export function runGuidedCalibration(
 
     let cancelled = false;
     let rafId = 0;
+    let baseHead: HeadPose | null = null;
 
     const cleanup = () => {
       cancelAnimationFrame(rafId);
@@ -95,8 +108,8 @@ export function runGuidedCalibration(
 
     provider.beginCalibration();
 
-    const SETTLE_MS = 380;
-    const COLLECT_MS = 920;
+    const SETTLE_MS = 420;
+    const COLLECT_MS = 950;
     let idx = 0;
     let pointStart = performance.now();
     let lastSampleMs = 0;
@@ -104,7 +117,10 @@ export function runGuidedCalibration(
     const positionTarget = (pt: CalibPoint) => {
       targetEl.style.left = `${pt.x * 100}%`;
       targetEl.style.top = `${pt.y * 100}%`;
-      stepText.textContent = `Point ${idx + 1} of ${points.length} — ${pt.label}: fixate steadily on the center dot`;
+      const instruction = coachHeadStillness
+        ? 'keep head STILL — move eyes only'
+        : 'point gently toward the dot';
+      stepText.textContent = `Point ${idx + 1} of ${points.length} (${pt.label}): ${instruction}`;
       onProgress?.(`Calibrating point ${idx + 1}/${points.length} (${pt.label})`);
     };
 
@@ -115,12 +131,28 @@ export function runGuidedCalibration(
       const pt = points[idx];
       const elapsed = now - pointStart;
 
+      // Capture baseline neutral head pose during Center point (idx === 0)
+      const hp = getHeadPose?.();
+      if (coachHeadStillness && hp) {
+        if (idx === 0 && elapsed > 200 && !baseHead) {
+          baseHead = { ...hp };
+        }
+        if (baseHead && idx > 0) {
+          const dYaw = Math.abs(hp.yaw - baseHead.yaw);
+          const dPitch = Math.abs(hp.pitch - baseHead.pitch);
+          const headMoved = dYaw > 5.5 || dPitch > 5.5;
+          headWarnEl.hidden = !headMoved;
+        } else {
+          headWarnEl.hidden = true;
+        }
+      }
+
       if (elapsed >= SETTLE_MS && elapsed <= SETTLE_MS + COLLECT_MS) {
         const progress = (elapsed - SETTLE_MS) / COLLECT_MS;
         ringFg.style.strokeDashoffset = `${circumference * (1 - progress)}`;
         targetEl.classList.add('is-collecting');
 
-        if (now - lastSampleMs >= 65) {
+        if (now - lastSampleMs >= 55) {
           lastSampleMs = now;
           provider.recordCalibrationSample(pt.x, pt.y);
         }
@@ -129,7 +161,8 @@ export function runGuidedCalibration(
         ringFg.style.strokeDashoffset = `${circumference}`;
         idx += 1;
         if (idx >= points.length) {
-          stepText.textContent = 'Fitting personalized calibration model...';
+          stepText.textContent = 'Fitting personalized pure eye-gaze model...';
+          headWarnEl.hidden = true;
           try {
             await provider.finishCalibration();
           } finally {

@@ -81,11 +81,30 @@ body {
   letter-spacing: -0.02em;
 }
 
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .brand h1 {
   margin: 0;
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.015em;
+}
+
+.version-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
 }
 
 .brand-sub {
@@ -894,6 +913,22 @@ input[type='range'] {
 .calib-sub {
   font-size: 13px;
   color: var(--ink-muted);
+}
+
+.calib-head-warn {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #9a3412;
+  background: #ffedd5;
+  border: 1px solid #ea580c;
+  border-radius: 6px;
+  padding: 2px 8px;
+  display: inline-block;
+}
+
+.calib-head-warn[hidden] {
+  display: none;
 }
 
 .calib-target {

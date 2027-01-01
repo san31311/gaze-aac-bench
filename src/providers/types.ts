@@ -44,6 +44,8 @@ export interface GazeFrame {
   rightWink?: boolean;
   browRaise?: boolean;
   headPose?: HeadPose;
+  /** Pure eye-movement signal estimate in [-1..+1] (head-independent) for live diagnostics */
+  eyeSignal?: { h: number; v: number };
   /** Optional per-frame inference latency in milliseconds */
   latencyMs?: number;
 }
@@ -81,4 +83,8 @@ export interface GazeProvider {
   finishCalibration(): Promise<void>;
   /** Optional soft implicit recalibration anchor when a user clicks/confirms a known tile */
   addImplicitAnchor?(targetX: number, targetY: number): void;
+  /** Toggle Pure Eye-Only (head still) vs Eye + Head Assist when supported */
+  setEyeOnlyMode?(enabled: boolean): void;
+  /** Scale output reach around screen center (e.g. 1.0 - 1.6) to reduce eye strain at screen edges */
+  setSensitivityGain?(gain: number): void;
 }

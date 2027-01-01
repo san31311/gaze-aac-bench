@@ -76,7 +76,10 @@ app.innerHTML = `
       <div class="brand">
         <div class="brand-mark">GB</div>
         <div>
-          <h1>GazeBench AAC</h1>
+          <div class="brand-title-row">
+            <h1>GazeBench AAC</h1>
+            <span class="version-chip" id="app-version-badge" title="Compiled ${__BUILD_TIME__}">v${__APP_VERSION__} · ${__GIT_SHA__}</span>
+          </div>
           <div class="brand-sub">Browser Eye-Gaze Evaluation & Nonverbal Communication Lab</div>
         </div>
       </div>
@@ -294,6 +297,19 @@ app.innerHTML = `
             </div>
 
             <div class="slider-list">
+              <div class="control-group" style="justify-content: space-between;">
+                <label class="field-label" for="eye-mode-select">Eye-Gaze Coupling</label>
+                <select id="eye-mode-select">
+                  <option value="eye-only" selected>Pure Eye-Only (Head Still)</option>
+                  <option value="eye-head">Eye + Gentle Head Assist</option>
+                </select>
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-head"><span>Eye-Gaze Reach Gain (Edge Sensitivity)</span><span id="val-eye-gain">1.05×</span></div>
+                <input type="range" id="slider-eye-gain" min="0.7" max="1.8" step="0.05" value="1.05" />
+              </div>
+
               <div class="control-group" style="justify-content: space-between;">
                 <label class="field-label" for="filter-type-select">Smoothing Filter</label>
                 <select id="filter-type-select">
@@ -940,31 +956,66 @@ function drawLabCanvas() {
 }
 
 // Event Listeners
+const eyeModeSelect = document.querySelector<HTMLSelectElement>('#eye-mode-select')!;
+const sliderEyeGain = document.querySelector<HTMLInputElement>('#slider-eye-gain')!;
+
+function applyEyeTuningToProvider() {
+  currentProvider.setEyeOnlyMode?.(eyeModeSelect.value === 'eye-only');
+  currentProvider.setSensitivityGain?.(Number(sliderEyeGain.value));
+}
+
 providerSelect.addEventListener('change', async () => {
   const wasTracking = isTracking;
   if (wasTracking) await stopTracking();
   currentProvider = createProvider(providerSelect.value as ProviderId);
+  applyEyeTuningToProvider();
   statusMessage = `Selected ${currentProvider.meta.name}. Click Start Tracking to test.`;
   updateProviderMetaDisplay();
+});
+
+eyeModeSelect.addEventListener('change', () => {
+  applyEyeTuningToProvider();
+  if (isTracking && currentProvider.meta.id === 'mediapipe-iris') {
+    setStatus(
+      eyeModeSelect.value === 'eye-only'
+        ? 'Switched to Pure Eye-Only mode — run 9-pt calibration while holding your head still'
+        : 'Switched to Eye + Gentle Head Assist — run 9-pt calibration to re-fit',
+    );
+  }
+});
+
+sliderEyeGain.addEventListener('input', () => {
+  const gain = Number(sliderEyeGain.value);
+  document.querySelector<HTMLElement>('#val-eye-gain')!.textContent = `${gain.toFixed(2)}×`;
+  currentProvider.setSensitivityGain?.(gain);
 });
 
 startStopBtn.addEventListener('click', () => {
   if (isTracking) {
     void stopTracking();
   } else {
+    applyEyeTuningToProvider();
     void startTracking();
   }
 });
 
 calib9Btn.addEventListener('click', async () => {
   if (!isTracking) return;
-  const ok = await runGuidedCalibration(currentProvider, CALIB_POINTS_9, (m) => setStatus(m));
-  if (ok) setStatus('9-point calibration complete. Run the 9-Pt Test to measure accuracy!');
+  const ok = await runGuidedCalibration(currentProvider, CALIB_POINTS_9, {
+    onProgress: (m) => setStatus(m),
+    getHeadPose: () => latestFrame?.headPose,
+    coachHeadStillness: currentProvider.meta.id !== 'mediapipe-head',
+  });
+  if (ok) setStatus('9-point pure eye-gaze calibration complete. Test moving ONLY your eyes!');
 });
 
 calib5Btn.addEventListener('click', async () => {
   if (!isTracking) return;
-  const ok = await runGuidedCalibration(currentProvider, CALIB_POINTS_5, (m) => setStatus(m));
+  const ok = await runGuidedCalibration(currentProvider, CALIB_POINTS_5, {
+    onProgress: (m) => setStatus(m),
+    getHeadPose: () => latestFrame?.headPose,
+    coachHeadStillness: currentProvider.meta.id !== 'mediapipe-head',
+  });
   if (ok) setStatus('Quick 5-point calibration complete.');
 });
 
